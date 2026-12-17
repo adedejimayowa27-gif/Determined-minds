@@ -25,6 +25,12 @@
     <button id="load">Show scores</button>
     <div id="list"></div>
     <button id="drop">Delete this whole exam</button></section>
+  <section id="sheetbox"><h2>5. Result sheet</h2>
+    <select id="sheetpick"></select>
+    <button id="view">View result sheet</button>
+    <button id="pdf">Download PDF</button>
+    <div id="sheet"></div></section>
+  <section><h2>Uploaded score files</h2><div id="files"></div></section>
 </main>
 <pre id="log"></pre>
 <script>
@@ -93,14 +99,50 @@ onCsv("scores", async rows=>{
   if(!good.length) throw new Error("No scores found in the file.");
   const exam = check(await db.from("exams").upsert({name},{onConflict:"name"}).select().single());
   check(await db.from("scores").upsert(good.map(g=>({...g,exam_id:exam.id})),{onConflict:"student_id,course_id,exam_id"}));
-  log(`Uploaded ${good.length} scores to ${name}`);
+  const file=$("scores").files[0];
+  const h=await db.from("uploads").insert({exam_id:exam.id,file_name:file.name,content:await file.text(),total:good.length});
+  log(`Uploaded ${good.length} scores to ${name}`+(h.error?` (file not listed: ${h.error.message})`:""));
   await exams();
 });
 
 async function exams(){
   const {data} = await db.from("exams").select().order("created_at");
   $("pick").innerHTML=(data||[]).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join("");
+  $("sheetpick").innerHTML=$("pick").innerHTML;
+  await files();
 }
+async function files(){
+  const {data,error} = await db.from("uploads").select("*,exams(name)").order("created_at",{ascending:false}).limit(50);
+  if(error) return $("files").textContent=error.message;
+  $("files").innerHTML=data.length?"":"Nothing uploaded yet.";
+  data.forEach(u=>{
+    const a=document.createElement("a");
+    a.textContent=`${u.exams.name}: ${u.file_name} (${u.total} scores, ${new Date(u.created_at).toLocaleString()})`;
+    a.href=URL.createObjectURL(new Blob([u.content],{type:"text/csv"}));
+    a.download=u.file_name; a.style.display="block";
+    $("files").append(a);
+  });
+}
+const point = s => s>=70?5:s>=60?4:s>=50?3:s>=45?2:s>=40?1:0;
+async function sheet(){
+  const id=$("sheetpick").value; if(!id) return log("No exam uploaded yet.");
+  const rows=[];
+  for(let i=0;;i+=1000){
+    const part=check(await db.from("scores").select("score,students(matric_no,full_name),courses(code,unit)")
+      .eq("exam_id",id).order("student_id").order("course_id").range(i,i+999));
+    rows.push(...part); if(part.length<1000) break;
+  }
+  const cols=[...new Set(rows.map(r=>r.courses.code))].sort(), by={};
+  rows.forEach(r=>{
+    const x=by[r.students.matric_no]??={name:r.students.full_name,s:{},p:0,u:0};
+    x.s[r.courses.code]=r.score; x.p+=point(r.score)*r.courses.unit; x.u+=r.courses.unit;
+  });
+  $("sheet").innerHTML=`<h3>Determined Minds: ${esc($("sheetpick").selectedOptions[0].text)}</h3><table><tr><th>Matric<th>Name${cols.map(c=>`<th>${esc(c)}`).join("")}<th>GPA</tr>`+
+    Object.keys(by).sort().map(m=>`<tr><td>${esc(m)}<td>${esc(by[m].name)}${cols.map(c=>`<td>${by[m].s[c]??"-"}`).join("")}<td>${(by[m].p/by[m].u).toFixed(2)}</tr>`).join("")+`</table>`;
+}
+$("view").onclick=()=>sheet().catch(e=>log(e.message));
+$("pdf").onclick=async ()=>{ await sheet().catch(e=>log(e.message)); if($("sheet").innerHTML) window.print(); };
+$("sheetpick").onchange=()=>$("sheet").innerHTML="";
 async function list(){
   $("list").innerHTML="";
   const exam=$("pick").value;
