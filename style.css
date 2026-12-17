@@ -18,3 +18,10 @@ h1{text-align:center}
   section{border:0;overflow:visible}
   table{font-size:11px}
 }
+
+#loading{text-align:center}
+.spinner{width:48px;height:48px;margin:0 auto;border:5px solid var(--line);border-top-color:var(--green);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+progress{width:100%;accent-color:var(--green)}
+.gpa{font-weight:bold;color:var(--green);text-align:right;margin:.6rem 0 0}
+[hidden]{display:none!important}
