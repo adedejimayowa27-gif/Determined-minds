@@ -13,9 +13,15 @@
   <button id="go">Check my result</button>
   <p id="msg"></p>
 </section>
+<section id="loading" role="status" hidden>
+  <div class="spinner"></div>
+  <p>Loading... <span id="pct">1</span>%</p>
+  <progress id="bar" max="100" value="1"></progress>
+</section>
 <main id="dash" hidden>
-  <section><h2 id="name"></h2><p>CGPA</p><p class="big" id="cgpa"></p></section>
+  <section><h2 id="name"></h2></section>
   <div id="results"></div>
+  <section><p>CGPA</p><p class="big" id="cgpa"></p></section>
   <button id="pdf" onclick="window.print()">Download PDF</button>
   <section>
     <input id="newpass" type="password" placeholder="New password (8+ characters)">
@@ -29,34 +35,59 @@ const gpa = rows => {
   const units = rows.reduce((t,r)=>t+r.courses.unit,0);
   return units ? (rows.reduce((t,r)=>t+grade(r.score)[1]*r.courses.unit,0)/units).toFixed(2) : "-";
 };
-async function load(){
-  const {data:{session}} = await db.auth.getSession();
-  if(!session) return;
-  const id = session.user.id;
-  const {data:me} = await db.from("students").select().eq("id",id).maybeSingle();
-  if(!me){ $("msg").textContent="No student profile. Admins use admin.html."; return; }
-  const {data,error} = await db.from("scores")
-    .select("score,courses(code,unit),exams(name,created_at)").eq("student_id",id);
-  if(error){ $("msg").textContent=error.message; return; }
-  $("login").hidden=true; $("dash").hidden=false;
-  $("name").textContent=`${me.full_name} (${me.matric_no})`;
+// Loading counter: climbs to 99 while waiting, reaches 100 once the result is ready
+let pct=1, timer;
+const setPct = n => { pct=n; $("pct").textContent=n; $("bar").value=n; };
+const tick = (ms,end) => new Promise(done=>{
+  clearInterval(timer);
+  timer=setInterval(()=>{ if(pct<end) setPct(pct+1); else { clearInterval(timer); done(); } },ms);
+});
+
+async function load(signIn){
+  $("go").disabled=true; $("msg").textContent="";
+  $("login").hidden=true; $("loading").hidden=false;
+  setPct(1); tick(20,99);
+  try{
+    if(signIn) await signIn();
+    const {data:{session}} = await db.auth.getSession();
+    const id = session.user.id;
+    const {data:me,error:e1} = await db.from("students").select().eq("id",id).maybeSingle();
+    if(e1) throw e1;
+    if(!me) throw new Error("No student profile. Admins use admin.html.");
+    const {data,error} = await db.from("scores")
+      .select("score,courses(code,unit),exams(name,created_at)").eq("student_id",id);
+    if(error) throw error;
+    await tick(8,100);
+    render(me,data);
+    $("dash").hidden=false;
+  }catch(err){
+    $("msg").textContent=err.message;
+    $("login").hidden=false;
+  }finally{
+    clearInterval(timer); $("loading").hidden=true; $("go").disabled=false;
+  }
+}
+
+function render(me,data){
+  $("name").textContent=[me.full_name, me.matric_no, department(me.matric_no)].filter(Boolean).join(" | ");
   $("cgpa").textContent=gpa(data);
   const groups={};
   data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at))
       .forEach(r=>(groups[r.exams.name]??=[]).push(r));
   $("results").innerHTML = Object.entries(groups).map(([n,rows])=>
-    `<section><h3>${esc(n)}: GPA ${gpa(rows)}</h3><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
+    `<section><h3>${esc(n)}</h3><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
     rows.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}<td>${grade(r.score)[0]}</tr>`).join("")+
-    `</table></section>`).join("") || "<p>No results uploaded yet.</p>";
+    `</table><p class="gpa">GPA: ${gpa(rows)}</p></section>`).join("") || "<p>No results uploaded yet.</p>";
 }
-$("go").onclick = async ()=>{
+$("go").onclick = ()=>load(async ()=>{
   const {error} = await db.auth.signInWithPassword({email:toEmail($("matric").value),password:$("pass").value});
-  if(error) $("msg").textContent="Wrong matric number or password."; else load();
-};
+  if(error) throw new Error(error.status===400 ? "Wrong matric number or password." : "Could not connect. Check your internet and try again.");
+});
 $("change").onclick = async ()=>{
   const {error} = await db.auth.updateUser({password:$("newpass").value});
   $("pmsg").textContent = error ? error.message : "Password changed.";
 };
 $("out").onclick = async ()=>{ await db.auth.signOut(); location.reload(); };
-load();
+// Already logged in: go straight to the result
+db.auth.getSession().then(({data:{session}})=>{ if(session) load(); });
 </script></body></html>
