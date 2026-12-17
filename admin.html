@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin | Determined Minds</title><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="config.js"></script></head><body>
+<img class="logo" src="logo.png" alt="Determined Minds logo">
+<h1>Admin</h1>
+<section id="login">
+  <input id="email" placeholder="Admin email"><input id="pass" type="password" placeholder="Password">
+  <button id="go">Log in</button>
+</section>
+<main id="panel" hidden>
+  <section><h2>1. Add students</h2><p>CSV columns: matric_no, full_name, password</p>
+    <input type="file" id="students" accept=".csv"></section>
+  <section><h2>2. Add courses</h2><p>CSV columns: code, title, unit</p>
+    <input type="file" id="courses" accept=".csv"></section>
+  <section><h2>3. Upload scores</h2><p>CSV columns: matric_no, course_code, score</p>
+    <input id="exam" placeholder="Exam name, e.g. Mock 1">
+    <input type="file" id="scores" accept=".csv"></section>
+</main>
+<pre id="log"></pre>
+<script>
+const log = t => $("log").textContent = t;
+const up = s => String(s ?? "").trim().toUpperCase();
+async function show(){
+  const {data} = await db.rpc("is_admin");
+  if(data){ $("login").hidden=true; $("panel").hidden=false; }
+}
+$("go").onclick = async ()=>{
+  const {error} = await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
+  if(error) log(error.message); else show();
+};
+function onCsv(id, handler){
+  $(id).onchange = e => Papa.parse(e.target.files[0], {header:true, skipEmptyLines:true,
+    transformHeader:h=>h.trim().toLowerCase(),
+    complete: async r => {
+      log("Working...");
+      try { await handler(r.data); } catch(err){ log("Error: "+err.message); }
+      e.target.value="";
+    }});
+}
+const check = ({data,error}) => { if(error) throw error; return data; };
+onCsv("students", async rows=>{
+  const {data:{session}} = await db.auth.getSession();
+  let done=0, failed=[];
+  for(let i=0;i<rows.length;i+=20){
+    const res = await fetch("/api/create-students",{method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
+      body:JSON.stringify({students:rows.slice(i,i+20)})});
+    if(!res.ok) throw new Error(await res.text());
+    const out = await res.json(); done+=out.created; failed.push(...out.failed);
+    log(`Created ${done} of ${rows.length}`);
+  }
+  log(`Created ${done}\n${failed.join("\n")}`);
+});
+onCsv("courses", async rows=>{
+  check(await db.from("courses").upsert(rows.map(r=>({code:up(r.code),title:r.title,unit:Number(r.unit)})),{onConflict:"code"}));
+  log(`Saved ${rows.length} courses`);
+});
+onCsv("scores", async rows=>{
+  const name=$("exam").value.trim();
+  if(!name) throw new Error("Type the exam name first, then choose the file again.");
+  const courses = check(await db.from("courses").select());
+  const matrics=[...new Set(rows.map(r=>up(r.matric_no)))], students=[];
+  for(let i=0;i<matrics.length;i+=100)
+    students.push(...check(await db.from("students").select("id,matric_no").in("matric_no",matrics.slice(i,i+100))));
+  const sid=Object.fromEntries(students.map(s=>[s.matric_no,s.id]));
+  const cid=Object.fromEntries(courses.map(c=>[c.code,c.id]));
+  const bad=[], good=[];
+  rows.forEach((r,i)=>{
+    const s=sid[up(r.matric_no)], c=cid[up(r.course_code)], n=Number(r.score);
+    if(!s||!c||String(r.score??"").trim()===""||!(n>=0&&n<=100)) bad.push(`Line ${i+2}: ${r.matric_no}, ${r.course_code}, ${r.score}`);
+    else good.push({student_id:s,course_id:c,score:n});
+  });
+  if(bad.length) throw new Error("Nothing uploaded. Fix these rows:\n"+bad.join("\n"));
+  const exam = check(await db.from("exams").upsert({name},{onConflict:"name"}).select().single());
+  check(await db.from("scores").upsert(good.map(g=>({...g,exam_id:exam.id})),{onConflict:"student_id,course_id,exam_id"}));
+  log(`Uploaded ${good.length} scores to ${name}`);
+});
+show();
+</script></body></html>
