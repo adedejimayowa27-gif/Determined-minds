@@ -16,9 +16,15 @@
     <input type="file" id="students" accept=".csv"></section>
   <section><h2>2. Add courses</h2><p>CSV columns: code, title, unit</p>
     <input type="file" id="courses" accept=".csv"></section>
-  <section><h2>3. Upload scores</h2><p>CSV columns: matric_no, course_code, score</p>
+  <section><h2>3. Upload scores</h2><p>One row per student: matric_no, then one column for each course code (MTH101, ENG101, ...). Leave a cell empty if the student does not offer it.</p>
     <input id="exam" placeholder="Exam name, e.g. Mock 1">
     <input type="file" id="scores" accept=".csv"></section>
+  <section><h2>4. Edit or delete results</h2>
+    <select id="pick"></select>
+    <input id="find" placeholder="Matric number">
+    <button id="load">Show scores</button>
+    <div id="list"></div>
+    <button id="drop">Delete this whole exam</button></section>
 </main>
 <pre id="log"></pre>
 <script>
@@ -26,7 +32,7 @@ const log = t => $("log").textContent = t;
 const up = s => String(s ?? "").trim().toUpperCase();
 async function show(){
   const {data} = await db.rpc("is_admin");
-  if(data){ $("login").hidden=true; $("panel").hidden=false; }
+  if(data){ $("login").hidden=true; $("panel").hidden=false; exams(); }
 }
 $("go").onclick = async ()=>{
   const {error} = await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
@@ -59,6 +65,7 @@ onCsv("courses", async rows=>{
   check(await db.from("courses").upsert(rows.map(r=>({code:up(r.code),title:r.title,unit:Number(r.unit)})),{onConflict:"code"}));
   log(`Saved ${rows.length} courses`);
 });
+const key = v => up(v).replace(/\s+/g,"");
 onCsv("scores", async rows=>{
   const name=$("exam").value.trim();
   if(!name) throw new Error("Type the exam name first, then choose the file again.");
@@ -67,17 +74,69 @@ onCsv("scores", async rows=>{
   for(let i=0;i<matrics.length;i+=100)
     students.push(...check(await db.from("students").select("id,matric_no").in("matric_no",matrics.slice(i,i+100))));
   const sid=Object.fromEntries(students.map(s=>[s.matric_no,s.id]));
-  const cid=Object.fromEntries(courses.map(c=>[c.code,c.id]));
-  const bad=[], good=[];
-  rows.forEach((r,i)=>{
-    const s=sid[up(r.matric_no)], c=cid[up(r.course_code)], n=Number(r.score);
-    if(!s||!c||String(r.score??"").trim()===""||!(n>=0&&n<=100)) bad.push(`Line ${i+2}: ${r.matric_no}, ${r.course_code}, ${r.score}`);
-    else good.push({student_id:s,course_id:c,score:n});
+  const cid=Object.fromEntries(courses.map(c=>[key(c.code),c.id]));
+  const cols=Object.keys(rows[0]||{}).filter(k=>!["matric_no","full_name","name","s/n",""].includes(k));
+  const bad=new Set(), good=[];
+  if(!rows.length || !("matric_no" in rows[0])) bad.add("The file needs a matric_no column");
+  cols.forEach(c=>{ if(!cid[key(c)]) bad.add(`Course ${c.toUpperCase()} has not been added (step 2)`); });
+  rows.forEach(r=>{
+    const m=up(r.matric_no);
+    if(!sid[m]){ bad.add(`Student ${m} has not been added (step 1)`); return; }
+    cols.forEach(c=>{
+      const v=String(r[c]??"").trim(); if(!v) return;
+      const n=Number(v);
+      if(!(n>=0&&n<=100)) bad.add(`${m}, ${c.toUpperCase()}: "${v}" is not a score from 0 to 100`);
+      else good.push({student_id:sid[m],course_id:cid[key(c)],score:n});
+    });
   });
-  if(bad.length) throw new Error("Nothing uploaded. Fix these rows:\n"+bad.join("\n"));
+  if(bad.size) throw new Error("Nothing uploaded. Fix these:\n"+[...bad].join("\n"));
+  if(!good.length) throw new Error("No scores found in the file.");
   const exam = check(await db.from("exams").upsert({name},{onConflict:"name"}).select().single());
   check(await db.from("scores").upsert(good.map(g=>({...g,exam_id:exam.id})),{onConflict:"student_id,course_id,exam_id"}));
   log(`Uploaded ${good.length} scores to ${name}`);
+  await exams();
 });
+
+async function exams(){
+  const {data} = await db.from("exams").select().order("created_at");
+  $("pick").innerHTML=(data||[]).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join("");
+}
+async function list(){
+  $("list").innerHTML="";
+  const exam=$("pick").value;
+  const {data:st} = await db.from("students").select().eq("matric_no",up($("find").value)).maybeSingle();
+  if(!exam||!st) return log("Pick an exam and type a correct matric number.");
+  const rows = check(await db.from("scores").select("score,course_id,courses(code)").eq("exam_id",exam).eq("student_id",st.id));
+  log(rows.length ? "" : "No scores for this student in this exam.");
+  $("list").innerHTML=`<h3>${esc(st.full_name)}</h3>`;
+  rows.forEach(r=>{
+    const d=document.createElement("div");
+    d.innerHTML=`<label>${esc(r.courses.code)}<input type="number" min="0" max="100" value="${r.score}"></label><button>Save</button><button>Delete</button>`;
+    const match={student_id:st.id,course_id:r.course_id,exam_id:exam};
+    const [save,del]=d.querySelectorAll("button");
+    save.onclick=async ()=>{
+      const v=d.querySelector("input").value, n=Number(v);
+      if(v===""||!(n>=0&&n<=100)) return log("Score must be from 0 to 100.");
+      const {error}=await db.from("scores").update({score:n}).match(match);
+      log(error?error.message:`Saved ${r.courses.code}`);
+    };
+    del.onclick=async ()=>{
+      if(del.textContent==="Delete"){ del.textContent="Tap again to delete"; return; }
+      const {error}=await db.from("scores").delete().match(match);
+      if(error) log(error.message); else { d.remove(); log(`Deleted ${r.courses.code}`); }
+    };
+    $("list").append(d);
+  });
+}
+$("load").onclick=()=>list().catch(e=>log(e.message));
+$("pick").onchange=()=>{ $("list").innerHTML=""; $("drop").textContent="Delete this whole exam"; };
+$("drop").onclick=async ()=>{
+  const b=$("drop"), id=$("pick").value;
+  if(!id) return;
+  if(!b.textContent.startsWith("Tap")){ b.textContent="Tap again: all its scores will be deleted"; return; }
+  const {error}=await db.from("exams").delete().eq("id",id);
+  b.textContent="Delete this whole exam"; $("list").innerHTML="";
+  log(error?error.message:"Exam deleted"); exams();
+};
 show();
 </script></body></html>
