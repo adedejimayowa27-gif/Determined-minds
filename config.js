@@ -1,6 +1,6 @@
 // Paste your two PUBLIC values here (never the secret key)
-const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
-const SUPABASE_KEY = "YOUR-PUBLISHABLE-KEY";
+const SUPABASE_URL = "https://jvhuubrtwzuuvcsegtrs.supabase.co";
+const SUPABASE_KEY = "sb_publishable_DfTOaQSeRAzRNEvmQLI4kQ_t-2nYRnP";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
