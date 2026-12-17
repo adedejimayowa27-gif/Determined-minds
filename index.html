@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Determined Minds Results</title><link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="config.js"></script></head><body>
+<img class="logo" src="logo.png" alt="Determined Minds logo">
+<h1>Determined Minds results</h1>
+<section id="login">
+  <input id="matric" placeholder="Matric number">
+  <input id="pass" type="password" placeholder="Password">
+  <button id="go">Check my result</button>
+  <p id="msg"></p>
+</section>
+<main id="dash" hidden>
+  <section><h2 id="name"></h2><p>CGPA</p><p class="big" id="cgpa"></p></section>
+  <div id="results"></div>
+  <section>
+    <input id="newpass" type="password" placeholder="New password (8+ characters)">
+    <button id="change">Change password</button><p id="pmsg"></p>
+    <button id="out">Log out</button>
+  </section>
+</main>
+<script>
+const grade = s => s>=70?["A",5]:s>=60?["B",4]:s>=50?["C",3]:s>=45?["D",2]:s>=40?["E",1]:["F",0];
+const gpa = rows => {
+  const units = rows.reduce((t,r)=>t+r.courses.unit,0);
+  return units ? (rows.reduce((t,r)=>t+grade(r.score)[1]*r.courses.unit,0)/units).toFixed(2) : "-";
+};
+async function load(){
+  const {data:{session}} = await db.auth.getSession();
+  if(!session) return;
+  const id = session.user.id;
+  const {data:me} = await db.from("students").select().eq("id",id).maybeSingle();
+  if(!me){ $("msg").textContent="No student profile. Admins use admin.html."; return; }
+  const {data,error} = await db.from("scores")
+    .select("score,courses(code,unit),exams(name,created_at)").eq("student_id",id);
+  if(error){ $("msg").textContent=error.message; return; }
+  $("login").hidden=true; $("dash").hidden=false;
+  $("name").textContent=`${me.full_name} (${me.matric_no})`;
+  $("cgpa").textContent=gpa(data);
+  const groups={};
+  data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at))
+      .forEach(r=>(groups[r.exams.name]??=[]).push(r));
+  $("results").innerHTML = Object.entries(groups).map(([n,rows])=>
+    `<section><h3>${esc(n)}: GPA ${gpa(rows)}</h3><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
+    rows.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}<td>${grade(r.score)[0]}</tr>`).join("")+
+    `</table></section>`).join("") || "<p>No results uploaded yet.</p>";
+}
+$("go").onclick = async ()=>{
+  const {error} = await db.auth.signInWithPassword({email:toEmail($("matric").value),password:$("pass").value});
+  if(error) $("msg").textContent="Wrong matric number or password."; else load();
+};
+$("change").onclick = async ()=>{
+  const {error} = await db.auth.updateUser({password:$("newpass").value});
+  $("pmsg").textContent = error ? error.message : "Password changed.";
+};
+$("out").onclick = async ()=>{ await db.auth.signOut(); location.reload(); };
+load();
+</script></body></html>
