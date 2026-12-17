@@ -88,6 +88,6 @@ $("change").onclick = async ()=>{
   $("pmsg").textContent = error ? error.message : "Password changed.";
 };
 $("out").onclick = async ()=>{ await db.auth.signOut(); location.reload(); };
-// Already logged in: go straight to the result
-db.auth.getSession().then(({data:{session}})=>{ if(session) load(); });
+// Coming back with the Back button must not show the old result
+onpageshow = e=>{ if(e.persisted) location.reload(); };
 </script></body></html>
