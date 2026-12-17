@@ -4,7 +4,7 @@
 <title>Determined Minds Results</title><link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-<script src="config.js"></script></head><body>
+<script src="config.js"></script></head><body class="result">
 <img class="logo" src="logo.png" alt="Determined Minds logo">
 <h1>Determined Minds results</h1>
 <section id="login">
@@ -60,12 +60,22 @@ async function load(signIn){
     await tick(8,100);
     render(me,data);
     $("dash").hidden=false;
+    fitOnePage();
   }catch(err){
     $("msg").textContent=err.message;
     $("login").hidden=false;
   }finally{
     clearInterval(timer); $("loading").hidden=true; $("go").disabled=false;
   }
+}
+
+// Shrinks the printout when needed so the whole result fits on one page
+function fitOnePage(){
+  const b=document.body;
+  b.style.setProperty("--fit",1);
+  b.classList.add("measure");
+  b.style.setProperty("--fit",Math.min(1,960/b.offsetHeight));
+  b.classList.remove("measure");
 }
 
 function render(me,data){
