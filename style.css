@@ -12,3 +12,9 @@ pre{white-space:pre-wrap}
 h1,h2,h3,.big{color:var(--green)}
 .logo{display:block;width:150px;height:150px;margin:0 auto;border-radius:50%;mix-blend-mode:multiply}
 h1{text-align:center}
+@media print{
+  button,input,select,#log,#login,#dash section:last-child,#panel>section:not(#sheetbox){display:none!important}
+  body{max-width:none;background:#fff}
+  section{border:0;overflow:visible}
+  table{font-size:11px}
+}
