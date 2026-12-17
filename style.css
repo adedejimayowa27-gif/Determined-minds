@@ -6,7 +6,63 @@ section{background:var(--card);border:1px solid var(--line);padding:1rem;margin:
 input,select,textarea,button{font:inherit;width:100%;padding:.6rem;margin:.3rem 0;border:1px solid var(--line);border-radius:4px}
 button{background:var(--green);color:#fff;border:0;cursor:pointer}
 table{width:100%;border-collapse:collapse}
+td,th{border-bottom:1px solid var(--line);padding:.4rem;text-align:left}:root{--ink:#10321d;--paper:#fbf9f0;--card:#fff;--line:#cfdccf;--green:#05692a}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:720px;padding:1rem;font:16px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+h1{border-bottom:4px double var(--green);padding-bottom:.4rem;font-family:Georgia,serif}
+section{background:var(--card);border:1px solid var(--line);padding:1rem;margin:1rem 0;overflow-x:auto}
+input,select,textarea,button{font:inherit;width:100%;padding:.6rem;margin:.3rem 0;border:1px solid var(--line);border-radius:4px}
+button{background:var(--green);color:#fff;border:0;cursor:pointer}
+table{width:100%;border-collapse:collapse}
 td,th{border-bottom:1px solid var(--line);padding:.4rem;text-align:left}
+.big{font:bold 3rem Georgia,serif;margin:0}
+pre{white-space:pre-wrap}
+h1,h2,h3,.big{color:var(--green)}
+.logo{display:block;width:150px;height:150px;margin:0 auto;border-radius:50%;mix-blend-mode:multiply}
+h1{text-align:center}
+@media print{
+  button,input,select,#log,#login,#dash>section:last-child,#panel>section:not(#sheetbox){display:none!important}
+  body{max-width:none;background:#fff}
+  section{border:0;overflow:visible}
+  table{font-size:11px}
+}
+
+#loading{text-align:center}
+.spinner{width:48px;height:48px;margin:0 auto;border:5px solid var(--line);border-top-color:var(--green);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+progress{width:100%;accent-color:var(--green)}
+.gpa{font-weight:bold;color:var(--green);text-align:right;margin:.6rem 0 0}
+[hidden]{display:none!important}
+
+/* Student printout: one A4 page. .measure lets the page check the printed height first */
+body.result.measure{margin:0;padding:0;width:718px;max-width:none}
+body.result.measure .logo{width:70px;height:70px}
+body.result.measure h1{font-size:20px;margin:4px 0}
+body.result.measure h2{font-size:15px;margin:0}
+body.result.measure h3{font-size:13px;margin:0}
+body.result.measure section{margin:6px 0;padding:6px;border:1px solid var(--line);break-inside:avoid}
+body.result.measure #results{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 8px;align-items:start}
+body.result.measure table{font-size:11px;line-height:1.3}
+body.result.measure td, body.result.measure th{padding:2px 4px}
+body.result.measure p{margin:0}
+body.result.measure .big{font-size:22px}
+body.result.measure #pdf, body.result.measure #dash>section:last-child, body.result.measure #login, body.result.measure #loading{display:none!important}
+@media print{
+@page{size:A4;margin:10mm}
+body.result{margin:0;padding:0}
+body.result .logo{width:70px;height:70px}
+body.result h1{font-size:20px;margin:4px 0}
+body.result h2{font-size:15px;margin:0}
+body.result h3{font-size:13px;margin:0}
+body.result section{margin:6px 0;padding:6px;border:1px solid var(--line);break-inside:avoid}
+body.result #results{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 8px;align-items:start}
+body.result table{font-size:11px;line-height:1.3}
+body.result td, body.result th{padding:2px 4px}
+body.result p{margin:0}
+body.result .big{font-size:22px}
+body.result #pdf, body.result #dash>section:last-child, body.result #login, body.result #loading{display:none!important}
+body.result{zoom:var(--fit,1)}
+}
 .big{font:bold 3rem Georgia,serif;margin:0}
 pre{white-space:pre-wrap}
 h1,h2,h3,.big{color:var(--green)}
