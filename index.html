@@ -14,7 +14,7 @@
   <p id="msg"></p>
 </section>
 <main id="dash" hidden>
-  <section><h2 id="name"></h2><p>CGPA</p><p class="big" id="cgpa"></p></section>
+  <section><h2 id="name"></h2><p>GPA</p><p class="big" id="cgpa"></p></section>
   <div id="results"></div>
   <button id="pdf" onclick="window.print()">Download PDF</button>
   <section>
@@ -45,13 +45,12 @@ async function load(){
   $("login").hidden=true; $("dash").hidden=false;
   $("name").textContent=`${me.full_name} (${me.matric_no})`;
   $("cgpa").textContent=gpa(data);
-  const groups={};
-  data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at))
-      .forEach(r=>(groups[r.exams.name]??=[]).push(r));
-  $("results").innerHTML = Object.entries(groups).map(([n,rows])=>
-    `<section><h3>${esc(n)}: GPA ${gpa(rows)}</h3><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
-    rows.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}/${MAX} (${pct(r.score).toFixed(0)}%)<td>${grade(r.score)[0]}</tr>`).join("")+
-    `</table></section>`).join("") || "<p>No result available for this matric number yet.</p>";
+  data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at));
+  $("results").innerHTML = data.length
+    ? `<section><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
+      data.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}/${MAX} (${pct(r.score).toFixed(0)}%)<td>${grade(r.score)[0]}</tr>`).join("")+
+      `</table></section>`
+    : "<p>No result available for this matric number yet.</p>";
 }
 $("go").onclick = ()=>withProgress($("go"), async ()=>{
   $("msg").textContent="";
