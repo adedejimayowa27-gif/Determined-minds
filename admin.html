@@ -108,7 +108,7 @@ onCsv("scores", async rows=>{
 async function exams(){
   const {data} = await db.from("exams").select().order("created_at");
   $("pick").innerHTML=(data||[]).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join("");
-  $("sheetpick").innerHTML=$("pick").innerHTML;
+  $("sheetpick").innerHTML=($("pick").innerHTML?'<option value="all">All results (one GPA)</option>':"")+$("pick").innerHTML;
   await files();
 }
 async function files(){
@@ -128,8 +128,9 @@ async function sheet(){
   const id=$("sheetpick").value; if(!id) return log("No exam uploaded yet.");
   const rows=[];
   for(let i=0;;i+=1000){
-    const part=check(await db.from("scores").select("score,students(matric_no,full_name),courses(code,unit)")
-      .eq("exam_id",id).order("student_id").order("course_id").range(i,i+999));
+    let q=db.from("scores").select("score,students(matric_no,full_name),courses(code,unit)");
+    if(id!=="all") q=q.eq("exam_id",id);
+    const part=check(await q.order("student_id").order("course_id").range(i,i+999));
     rows.push(...part); if(part.length<1000) break;
   }
   const cols=[...new Set(rows.map(r=>r.courses.code))].sort(), by={};
