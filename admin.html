@@ -40,10 +40,10 @@ async function show(){
   const {data} = await db.rpc("is_admin");
   if(data){ $("login").hidden=true; $("panel").hidden=false; exams(); }
 }
-$("go").onclick = async ()=>{
+$("go").onclick = ()=>withProgress($("go"), async ()=>{
   const {error} = await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
-  if(error) log(error.message); else show();
-};
+  if(error) log(error.message); else await show();
+});
 function onCsv(id, handler){
   $(id).onchange = e => Papa.parse(e.target.files[0], {header:true, skipEmptyLines:true,
     transformHeader:h=>h.trim().toLowerCase(),
