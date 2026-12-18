@@ -1,184 +1,66 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Admin | Determined Minds</title><link rel="stylesheet" href="style.css">
+<title>Determined Minds Results</title><link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="config.js"></script></head><body>
 <img class="logo" src="logo.png" alt="Determined Minds logo">
-<h1>Admin</h1>
+<h1>Determined Minds results</h1>
 <section id="login">
-  <input id="email" placeholder="Admin email"><input id="pass" type="password" placeholder="Password">
-  <button id="go">Log in</button>
+  <input id="matric" placeholder="Matric number">
+  <input id="pass" type="password" placeholder="Password">
+  <button id="go">Check my result</button>
+  <p id="msg"></p>
 </section>
-<main id="panel" hidden>
-  <section><h2>1. Add students</h2><p>CSV columns: matric_no, full_name, password</p>
-    <input type="file" id="students" accept=".csv"></section>
-  <section><h2>2. Add courses</h2><p>CSV columns: code, title, unit</p>
-    <input type="file" id="courses" accept=".csv"></section>
-  <section><h2>3. Upload scores</h2><p>One row per student: matric_no, then one column for each course code (MTH101, ENG101, ...). Leave a cell empty if the student does not offer it.</p>
-    <input id="exam" placeholder="Exam name, e.g. Mock 1">
-    <input type="file" id="scores" accept=".csv"></section>
-  <section><h2>4. Edit or delete results</h2>
-    <select id="pick"></select>
-    <input id="find" placeholder="Matric number">
-    <button id="load">Show scores</button>
-    <div id="list"></div>
-    <button id="drop">Delete this whole exam</button></section>
-  <section id="sheetbox"><h2>5. Result sheet</h2>
-    <select id="sheetpick"></select>
-    <button id="view">View result sheet</button>
-    <button id="pdf">Download PDF</button>
-    <div id="sheet"></div></section>
-  <section><h2>Uploaded score files</h2><div id="files"></div></section>
+<main id="dash" hidden>
+  <section><h2 id="name"></h2><p>CGPA</p><p class="big" id="cgpa"></p></section>
+  <div id="results"></div>
+  <button id="pdf" onclick="window.print()">Download PDF</button>
+  <section>
+    <input id="newpass" type="password" placeholder="New password (8+ characters)">
+    <button id="change">Change password</button><p id="pmsg"></p>
+    <button id="out">Log out</button>
+  </section>
 </main>
-<pre id="log"></pre>
 <script>
-const log = t => $("log").textContent = t;
-const up = s => String(s ?? "").trim().toUpperCase();
-async function show(){
-  const {data} = await db.rpc("is_admin");
-  if(data){ $("login").hidden=true; $("panel").hidden=false; exams(); }
+const MAX = 35, MIN_COURSES = 5;
+const pct = s => s * 100 / MAX;
+const grade = s => { const p = pct(s);
+  return p>=70?["A",5]:p>=60?["B",4]:p>=50?["C",3]:p>=45?["D",2]:p>=40?["E",1]:["F",0]; };
+const gpa = rows => {
+  if (rows.length < MIN_COURSES) return "Unattained";
+  const units = rows.reduce((t,r)=>t+r.courses.unit,0);
+  return units ? (rows.reduce((t,r)=>t+grade(r.score)[1]*r.courses.unit,0)/units).toFixed(2) : "-";
+};
+async function load(){
+  const {data:{session}} = await db.auth.getSession();
+  if(!session) return;
+  const id = session.user.id;
+  const {data:me} = await db.from("students").select().eq("id",id).maybeSingle();
+  if(!me){ $("msg").textContent="No student profile. Admins use admin.html."; return; }
+  const {data,error} = await db.from("scores")
+    .select("score,courses(code,unit),exams(name,created_at)").eq("student_id",id);
+  if(error){ $("msg").textContent=error.message; return; }
+  $("login").hidden=true; $("dash").hidden=false;
+  $("name").textContent=`${me.full_name} (${me.matric_no})`;
+  $("cgpa").textContent=gpa(data);
+  const groups={};
+  data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at))
+      .forEach(r=>(groups[r.exams.name]??=[]).push(r));
+  $("results").innerHTML = Object.entries(groups).map(([n,rows])=>
+    `<section><h3>${esc(n)}: GPA ${gpa(rows)}</h3><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
+    rows.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}/${MAX} (${pct(r.score).toFixed(0)}%)<td>${grade(r.score)[0]}</tr>`).join("")+
+    `</table></section>`).join("") || "<p>No results uploaded yet.</p>";
 }
 $("go").onclick = async ()=>{
-  const {error} = await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
-  if(error) log(error.message); else show();
+  const {error} = await db.auth.signInWithPassword({email:toEmail($("matric").value),password:$("pass").value});
+  if(error) $("msg").textContent="Wrong matric number or password."; else load();
 };
-function onCsv(id, handler){
-  $(id).onchange = e => Papa.parse(e.target.files[0], {header:true, skipEmptyLines:true,
-    transformHeader:h=>h.trim().toLowerCase(),
-    complete: async r => {
-      log("Working...");
-      try { await handler(r.data); } catch(err){ log("Error: "+err.message); }
-      e.target.value="";
-    }});
-}
-const check = ({data,error}) => { if(error) throw error; return data; };
-onCsv("students", async rows=>{
-  const {data:{session}} = await db.auth.getSession();
-  let done=0, failed=[];
-  for(let i=0;i<rows.length;i+=20){
-    const res = await fetch("/api/create-students",{method:"POST",
-      headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
-      body:JSON.stringify({students:rows.slice(i,i+20)})});
-    if(!res.ok) throw new Error(await res.text());
-    const out = await res.json(); done+=out.created; failed.push(...out.failed);
-    log(`Created ${done} of ${rows.length}`);
-  }
-  log(`Created ${done}\n${failed.join("\n")}`);
-});
-onCsv("courses", async rows=>{
-  check(await db.from("courses").upsert(rows.map(r=>({code:up(r.code),title:r.title,unit:Number(r.unit)})),{onConflict:"code"}));
-  log(`Saved ${rows.length} courses`);
-});
-const key = v => up(v).replace(/\s+/g,"");
-onCsv("scores", async rows=>{
-  const name=$("exam").value.trim();
-  if(!name) throw new Error("Type the exam name first, then choose the file again.");
-  const courses = check(await db.from("courses").select());
-  const matrics=[...new Set(rows.map(r=>up(r.matric_no)))], students=[];
-  for(let i=0;i<matrics.length;i+=100)
-    students.push(...check(await db.from("students").select("id,matric_no").in("matric_no",matrics.slice(i,i+100))));
-  const sid=Object.fromEntries(students.map(s=>[s.matric_no,s.id]));
-  const cid=Object.fromEntries(courses.map(c=>[key(c.code),c.id]));
-  const cols=Object.keys(rows[0]||{}).filter(k=>!["matric_no","full_name","name","s/n",""].includes(k));
-  const bad=new Set(), good=[];
-  if(!rows.length || !("matric_no" in rows[0])) bad.add("The file needs a matric_no column");
-  cols.forEach(c=>{ if(!cid[key(c)]) bad.add(`Course ${c.toUpperCase()} has not been added (step 2)`); });
-  rows.forEach(r=>{
-    const m=up(r.matric_no);
-    if(!sid[m]){ bad.add(`Student ${m} has not been added (step 1)`); return; }
-    cols.forEach(c=>{
-      const v=String(r[c]??"").trim(); if(!v) return;
-      const n=Number(v);
-      if(!(n>=0&&n<=100)) bad.add(`${m}, ${c.toUpperCase()}: "${v}" is not a score from 0 to 100`);
-      else good.push({student_id:sid[m],course_id:cid[key(c)],score:n});
-    });
-  });
-  if(bad.size) throw new Error("Nothing uploaded. Fix these:\n"+[...bad].join("\n"));
-  if(!good.length) throw new Error("No scores found in the file.");
-  const exam = check(await db.from("exams").upsert({name},{onConflict:"name"}).select().single());
-  check(await db.from("scores").upsert(good.map(g=>({...g,exam_id:exam.id})),{onConflict:"student_id,course_id,exam_id"}));
-  const file=$("scores").files[0];
-  const h=await db.from("uploads").insert({exam_id:exam.id,file_name:file.name,content:await file.text(),total:good.length});
-  log(`Uploaded ${good.length} scores to ${name}`+(h.error?` (file not listed: ${h.error.message})`:""));
-  await exams();
-});
-
-async function exams(){
-  const {data} = await db.from("exams").select().order("created_at");
-  $("pick").innerHTML=(data||[]).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join("");
-  $("sheetpick").innerHTML=$("pick").innerHTML;
-  await files();
-}
-async function files(){
-  const {data,error} = await db.from("uploads").select("*,exams(name)").order("created_at",{ascending:false}).limit(50);
-  if(error) return $("files").textContent=error.message;
-  $("files").innerHTML=data.length?"":"Nothing uploaded yet.";
-  data.forEach(u=>{
-    const a=document.createElement("a");
-    a.textContent=`${u.exams.name}: ${u.file_name} (${u.total} scores, ${new Date(u.created_at).toLocaleString()})`;
-    a.href=URL.createObjectURL(new Blob([u.content],{type:"text/csv"}));
-    a.download=u.file_name; a.style.display="block";
-    $("files").append(a);
-  });
-}
-const point = s => s>=70?5:s>=60?4:s>=50?3:s>=45?2:s>=40?1:0;
-async function sheet(){
-  const id=$("sheetpick").value; if(!id) return log("No exam uploaded yet.");
-  const rows=[];
-  for(let i=0;;i+=1000){
-    const part=check(await db.from("scores").select("score,students(matric_no,full_name),courses(code,unit)")
-      .eq("exam_id",id).order("student_id").order("course_id").range(i,i+999));
-    rows.push(...part); if(part.length<1000) break;
-  }
-  const cols=[...new Set(rows.map(r=>r.courses.code))].sort(), by={};
-  rows.forEach(r=>{
-    const x=by[r.students.matric_no]??={name:r.students.full_name,s:{},p:0,u:0};
-    x.s[r.courses.code]=r.score; x.p+=point(r.score)*r.courses.unit; x.u+=r.courses.unit;
-  });
-  $("sheet").innerHTML=`<h3>Determined Minds: ${esc($("sheetpick").selectedOptions[0].text)}</h3><table><tr><th>Matric<th>Name${cols.map(c=>`<th>${esc(c)}`).join("")}<th>GPA</tr>`+
-    Object.keys(by).sort().map(m=>`<tr><td>${esc(m)}<td>${esc(by[m].name)}${cols.map(c=>`<td>${by[m].s[c]??"-"}`).join("")}<td>${(by[m].p/by[m].u).toFixed(2)}</tr>`).join("")+`</table>`;
-}
-$("view").onclick=()=>sheet().catch(e=>log(e.message));
-$("pdf").onclick=async ()=>{ await sheet().catch(e=>log(e.message)); if($("sheet").innerHTML) window.print(); };
-$("sheetpick").onchange=()=>$("sheet").innerHTML="";
-async function list(){
-  $("list").innerHTML="";
-  const exam=$("pick").value;
-  const {data:st} = await db.from("students").select().eq("matric_no",up($("find").value)).maybeSingle();
-  if(!exam||!st) return log("Pick an exam and type a correct matric number.");
-  const rows = check(await db.from("scores").select("score,course_id,courses(code)").eq("exam_id",exam).eq("student_id",st.id));
-  log(rows.length ? "" : "No scores for this student in this exam.");
-  $("list").innerHTML=`<h3>${esc(st.full_name)}</h3>`;
-  rows.forEach(r=>{
-    const d=document.createElement("div");
-    d.innerHTML=`<label>${esc(r.courses.code)}<input type="number" min="0" max="100" value="${r.score}"></label><button>Save</button><button>Delete</button>`;
-    const match={student_id:st.id,course_id:r.course_id,exam_id:exam};
-    const [save,del]=d.querySelectorAll("button");
-    save.onclick=async ()=>{
-      const v=d.querySelector("input").value, n=Number(v);
-      if(v===""||!(n>=0&&n<=100)) return log("Score must be from 0 to 100.");
-      const {error}=await db.from("scores").update({score:n}).match(match);
-      log(error?error.message:`Saved ${r.courses.code}`);
-    };
-    del.onclick=async ()=>{
-      if(del.textContent==="Delete"){ del.textContent="Tap again to delete"; return; }
-      const {error}=await db.from("scores").delete().match(match);
-      if(error) log(error.message); else { d.remove(); log(`Deleted ${r.courses.code}`); }
-    };
-    $("list").append(d);
-  });
-}
-$("load").onclick=()=>list().catch(e=>log(e.message));
-$("pick").onchange=()=>{ $("list").innerHTML=""; $("drop").textContent="Delete this whole exam"; };
-$("drop").onclick=async ()=>{
-  const b=$("drop"), id=$("pick").value;
-  if(!id) return;
-  if(!b.textContent.startsWith("Tap")){ b.textContent="Tap again: all its scores will be deleted"; return; }
-  const {error}=await db.from("exams").delete().eq("id",id);
-  b.textContent="Delete this whole exam"; $("list").innerHTML="";
-  log(error?error.message:"Exam deleted"); exams();
+$("change").onclick = async ()=>{
+  const {error} = await db.auth.updateUser({password:$("newpass").value});
+  $("pmsg").textContent = error ? error.message : "Password changed.";
 };
-show();
+$("out").onclick = async ()=>{ await db.auth.signOut(); location.reload(); };
+load();
 </script></body></html>
