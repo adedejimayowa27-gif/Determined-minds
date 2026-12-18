@@ -53,10 +53,11 @@ async function load(){
     rows.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}/${MAX} (${pct(r.score).toFixed(0)}%)<td>${grade(r.score)[0]}</tr>`).join("")+
     `</table></section>`).join("") || "<p>No results uploaded yet.</p>";
 }
-$("go").onclick = async ()=>{
+$("go").onclick = ()=>withProgress($("go"), async ()=>{
+  $("msg").textContent="";
   const {error} = await db.auth.signInWithPassword({email:toEmail($("matric").value),password:$("pass").value});
-  if(error) $("msg").textContent="Wrong matric number or password."; else load();
-};
+  if(error) $("msg").textContent="Wrong matric number or password."; else await load();
+});
 $("change").onclick = async ()=>{
   const {error} = await db.auth.updateUser({password:$("newpass").value});
   $("pmsg").textContent = error ? error.message : "Password changed.";
