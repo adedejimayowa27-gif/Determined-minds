@@ -4,7 +4,7 @@
 <title>Determined Minds Results</title><link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-<script src="config.js"></script></head><body class="result">
+<script src="config.js"></script></head><body>
 <img class="logo" src="logo.png" alt="Determined Minds logo">
 <h1>Determined Minds results</h1>
 <section id="login">
@@ -13,15 +13,9 @@
   <button id="go">Check my result</button>
   <p id="msg"></p>
 </section>
-<section id="loading" role="status" hidden>
-  <div class="spinner"></div>
-  <p>Loading... <span id="pct">1</span>%</p>
-  <progress id="bar" max="100" value="1"></progress>
-</section>
 <main id="dash" hidden>
-  <section><h2 id="name"></h2></section>
+  <section><h2 id="name"></h2><p>CGPA</p><p class="big" id="cgpa"></p></section>
   <div id="results"></div>
-  <section><p>CGPA</p><p class="big" id="cgpa"></p></section>
   <button id="pdf" onclick="window.print()">Download PDF</button>
   <section>
     <input id="newpass" type="password" placeholder="New password (8+ characters)">
@@ -30,74 +24,43 @@
   </section>
 </main>
 <script>
-const grade = s => s>=70?["A",5]:s>=60?["B",4]:s>=50?["C",3]:s>=45?["D",2]:s>=40?["E",1]:["F",0];
+const MAX = 35, MIN_COURSES = 5;
+const pct = s => s * 100 / MAX;
+const grade = s => { const p = pct(s);
+  return p>=70?["A",5]:p>=60?["B",4]:p>=50?["C",3]:p>=45?["D",2]:p>=40?["E",1]:["F",0]; };
 const gpa = rows => {
+  if (rows.length < MIN_COURSES) return "Unattained";
   const units = rows.reduce((t,r)=>t+r.courses.unit,0);
   return units ? (rows.reduce((t,r)=>t+grade(r.score)[1]*r.courses.unit,0)/units).toFixed(2) : "-";
 };
-// Loading counter: climbs to 99 while waiting, reaches 100 once the result is ready
-let pct=1, timer;
-const setPct = n => { pct=n; $("pct").textContent=n; $("bar").value=n; };
-const tick = (ms,end) => new Promise(done=>{
-  clearInterval(timer);
-  timer=setInterval(()=>{ if(pct<end) setPct(pct+1); else { clearInterval(timer); done(); } },ms);
-});
-
-async function load(signIn){
-  $("go").disabled=true; $("msg").textContent="";
-  $("login").hidden=true; $("loading").hidden=false;
-  setPct(1); tick(20,99);
-  try{
-    if(signIn) await signIn();
-    const {data:{session}} = await db.auth.getSession();
-    const id = session.user.id;
-    const {data:me,error:e1} = await db.from("students").select().eq("id",id).maybeSingle();
-    if(e1) throw e1;
-    if(!me) throw new Error("No student profile. Admins use admin.html.");
-    const {data,error} = await db.from("scores")
-      .select("score,courses(code,unit),exams(name,created_at)").eq("student_id",id);
-    if(error) throw error;
-    await tick(8,100);
-    render(me,data);
-    $("dash").hidden=false;
-    fitOnePage();
-  }catch(err){
-    $("msg").textContent=err.message;
-    $("login").hidden=false;
-  }finally{
-    clearInterval(timer); $("loading").hidden=true; $("go").disabled=false;
-  }
-}
-
-// Shrinks the printout when needed so the whole result fits on one page
-function fitOnePage(){
-  const b=document.body;
-  b.style.setProperty("--fit",1);
-  b.classList.add("measure");
-  b.style.setProperty("--fit",Math.min(1,960/b.offsetHeight));
-  b.classList.remove("measure");
-}
-
-function render(me,data){
-  $("name").textContent=[me.full_name, me.matric_no, department(me.matric_no)].filter(Boolean).join(" | ");
+async function load(){
+  const {data:{session}} = await db.auth.getSession();
+  if(!session) return;
+  const id = session.user.id;
+  const {data:me} = await db.from("students").select().eq("id",id).maybeSingle();
+  if(!me){ $("msg").textContent="No student profile. Admins use admin.html."; return; }
+  const {data,error} = await db.from("scores")
+    .select("score,courses(code,unit),exams(name,created_at)").eq("student_id",id);
+  if(error){ $("msg").textContent=error.message; return; }
+  $("login").hidden=true; $("dash").hidden=false;
+  $("name").textContent=`${me.full_name} (${me.matric_no})`;
   $("cgpa").textContent=gpa(data);
   const groups={};
   data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at))
       .forEach(r=>(groups[r.exams.name]??=[]).push(r));
   $("results").innerHTML = Object.entries(groups).map(([n,rows])=>
-    `<section><h3>${esc(n)}</h3><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
-    rows.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}<td>${grade(r.score)[0]}</tr>`).join("")+
-    `</table><p class="gpa">GPA: ${gpa(rows)}</p></section>`).join("") || "<p>No results uploaded yet.</p>";
+    `<section><h3>${esc(n)}: GPA ${gpa(rows)}</h3><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
+    rows.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}/${MAX} (${pct(r.score).toFixed(0)}%)<td>${grade(r.score)[0]}</tr>`).join("")+
+    `</table></section>`).join("") || "<p>No results uploaded yet.</p>";
 }
-$("go").onclick = ()=>load(async ()=>{
+$("go").onclick = async ()=>{
   const {error} = await db.auth.signInWithPassword({email:toEmail($("matric").value),password:$("pass").value});
-  if(error) throw new Error(error.status===400 ? "Wrong matric number or password." : "Could not connect. Check your internet and try again.");
-});
+  if(error) $("msg").textContent="Wrong matric number or password."; else load();
+};
 $("change").onclick = async ()=>{
   const {error} = await db.auth.updateUser({password:$("newpass").value});
   $("pmsg").textContent = error ? error.message : "Password changed.";
 };
 $("out").onclick = async ()=>{ await db.auth.signOut(); location.reload(); };
-// Coming back with the Back button must not show the old result
-onpageshow = e=>{ if(e.persisted) location.reload(); };
+load();
 </script></body></html>
