@@ -4,22 +4,25 @@
 <title>Determined Minds Results</title><link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-<script src="config.js"></script></head><body>
+<script src="config.js"></script></head><body class="result">
 <img class="logo" src="logo.png" alt="Determined Minds logo">
 <h1>Determined Minds results</h1>
 <section id="login">
   <input id="matric" placeholder="Matric number">
-  <input id="pass" type="password" placeholder="Password">
+  <input id="pass" type="password" placeholder="Password (only if you changed it)">
   <button id="go">Check my result</button>
   <p id="msg"></p>
 </section>
 <main id="dash" hidden>
-  <section><h2 id="name"></h2><p>GPA</p><p class="big" id="cgpa"></p></section>
+  <section><h2 id="name"></h2></section>
   <div id="results"></div>
+  <section><p>GPA</p><p class="big" id="cgpa"></p></section>
   <button id="pdf" onclick="window.print()">Download PDF</button>
   <section>
-    <input id="newpass" type="password" placeholder="New password (8+ characters)">
-    <button id="change">Change password</button><p id="pmsg"></p>
+    <div id="pwbox" hidden>
+      <input id="newpass" type="password" placeholder="New password (8+ characters)">
+      <button id="change">Change password</button><p id="pmsg"></p>
+    </div>
     <button id="out">Log out</button>
   </section>
 </main>
@@ -33,6 +36,27 @@ const gpa = rows => {
   const units = rows.reduce((t,r)=>t+r.courses.unit,0);
   return units ? (rows.reduce((t,r)=>t+grade(r.score)[1]*r.courses.unit,0)/units).toFixed(2) : "-";
 };
+// Shrinks the printout when needed so the whole result fits on one page
+function fitOnePage(){
+  const b=document.body;
+  b.style.setProperty("--fit",1);
+  b.classList.add("measure");
+  b.style.setProperty("--fit",Math.min(1,960/b.offsetHeight));
+  b.classList.remove("measure");
+}
+function showResult(me,data){
+  $("login").hidden=true; $("dash").hidden=false;
+  $("name").textContent=[me.full_name, me.matric_no, department(me.matric_no)].filter(Boolean).join(" | ");
+  $("cgpa").textContent=gpa(data);
+  data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at));
+  $("results").innerHTML = data.length
+    ? `<section><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
+      data.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}/${MAX} (${pct(r.score).toFixed(0)}%)<td>${grade(r.score)[0]}</tr>`).join("")+
+      `</table></section>`
+    : "<p>No result available for this matric number yet.</p>";
+  fitOnePage();
+}
+// Logged-in view (students with a password)
 async function load(){
   const {data:{session}} = await db.auth.getSession();
   if(!session) return;
@@ -42,25 +66,33 @@ async function load(){
   const {data,error} = await db.from("scores")
     .select("score,courses(code,unit),exams(name,created_at)").eq("student_id",id);
   if(error){ $("msg").textContent=error.message; return; }
-  $("login").hidden=true; $("dash").hidden=false;
-  $("name").textContent=`${me.full_name} (${me.matric_no})`;
-  $("cgpa").textContent=gpa(data);
-  data.sort((a,b)=>a.exams.created_at.localeCompare(b.exams.created_at));
-  $("results").innerHTML = data.length
-    ? `<section><table><tr><th>Course<th>Unit<th>Score<th>Grade</tr>`+
-      data.map(r=>`<tr><td>${esc(r.courses.code)}<td>${r.courses.unit}<td>${r.score}/${MAX} (${pct(r.score).toFixed(0)}%)<td>${grade(r.score)[0]}</tr>`).join("")+
-      `</table></section>`
-    : "<p>No result available for this matric number yet.</p>";
+  showResult(me,data);
+  $("pwbox").hidden=false;
 }
 $("go").onclick = ()=>withProgress($("go"), async ()=>{
   $("msg").textContent="";
-  const {error} = await db.auth.signInWithPassword({email:toEmail($("matric").value),password:$("pass").value});
-  if(error) $("msg").textContent="No result available for this matric number, or the password is wrong. Please check both and try again."; else await load();
+  const pass=$("pass").value;
+  const res=await fetch("/api/result",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({matric:$("matric").value})});
+  const out=await res.json().catch(()=>({}));
+  if(!res.ok){ $("msg").textContent=out.error||"Could not load your result. Please try again."; return; }
+  if(pass){
+    const {error}=await db.auth.signInWithPassword({email:toEmail($("matric").value),password:pass});
+    if(!error) return load();
+    if(out.needPassword){ $("msg").textContent="Wrong password. Please try again."; return; }
+  } else if(out.needPassword){
+    $("msg").textContent="This matric number is protected with a password. Enter it to see the result."; return;
+  }
+  showResult(out.me,out.data);
 });
 $("change").onclick = async ()=>{
-  const {error} = await db.auth.updateUser({password:$("newpass").value});
-  $("pmsg").textContent = error ? error.message : "Password changed.";
+  const {data:{session}} = await db.auth.getSession();
+  const res = await fetch("/api/change-password",{method:"POST",
+    headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
+    body:JSON.stringify({password:$("newpass").value})});
+  $("pmsg").textContent = res.ok ? "Password changed. From now on this password is needed to see your result." : await res.text();
 };
 $("out").onclick = async ()=>{ await db.auth.signOut(); location.reload(); };
-load();
+// Coming back with the Back button must not show the old result
+onpageshow = e=>{ if(e.persisted) location.reload(); };
 </script></body></html>
