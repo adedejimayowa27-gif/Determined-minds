@@ -38,7 +38,7 @@ const log = t => $("log").textContent = t;
 const up = s => String(s ?? "").trim().toUpperCase();
 async function show(){
   const {data} = await db.rpc("is_admin");
-  if(data){ $("login").hidden=true; $("panel").hidden=false; exams(); }
+  if(data){ $("login").hidden=true; $("panel").hidden=false; exams(); saveNames().catch(e=>log("Names not saved: "+e.message)); }
 }
 $("go").onclick = ()=>withProgress($("go"), async ()=>{
   const {error} = await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
@@ -72,6 +72,25 @@ onCsv("courses", async rows=>{
   log(`Saved ${rows.length} courses`);
 });
 const key = v => up(v).replace(/\s+/g,"");
+const NAME_COLS = ["full_name","full name","fullname","name","names","student name"];
+// Collects names from every uploaded score file and fills in students who have none
+async function saveNames(){
+  const files = check(await db.from("uploads").select("content").order("created_at"));
+  const names = {};
+  files.forEach(f=>{
+    Papa.parse(f.content, {header:true, skipEmptyLines:true, transformHeader:h=>h.trim().toLowerCase()})
+      .data.forEach(r=>{
+        const n = NAME_COLS.map(c=>String(r[c]??"").trim()).find(Boolean);
+        if(n && r.matric_no) names[up(r.matric_no)] = n;
+      });
+  });
+  if(!Object.keys(names).length) return;
+  const {data:{session}} = await db.auth.getSession();
+  const res = await fetch("/api/save-names",{method:"POST",
+    headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
+    body:JSON.stringify({names})});
+  if(!res.ok) throw new Error(await res.text());
+}
 onCsv("scores", async rows=>{
   const name=$("exam").value.trim();
   if(!name) throw new Error("Type the exam name first, then choose the file again.");
@@ -81,7 +100,7 @@ onCsv("scores", async rows=>{
     students.push(...check(await db.from("students").select("id,matric_no").in("matric_no",matrics.slice(i,i+100))));
   const sid=Object.fromEntries(students.map(s=>[s.matric_no,s.id]));
   const cid=Object.fromEntries(courses.map(c=>[key(c.code),c.id]));
-  const cols=Object.keys(rows[0]||{}).filter(k=>!["matric_no","full_name","name","s/n",""].includes(k));
+  const cols=Object.keys(rows[0]||{}).filter(k=>!["matric_no","s/n","",...NAME_COLS].includes(k));
   const bad=new Set(), good=[];
   if(!rows.length || !("matric_no" in rows[0])) bad.add("The file needs a matric_no column");
   cols.forEach(c=>{ if(!cid[key(c)]) bad.add(`Course ${c.toUpperCase()} has not been added (step 2)`); });
@@ -102,6 +121,7 @@ onCsv("scores", async rows=>{
   const file=$("scores").files[0];
   const h=await db.from("uploads").insert({exam_id:exam.id,file_name:file.name,content:await file.text(),total:good.length});
   log(`Uploaded ${good.length} scores to ${name}`+(h.error?` (file not listed: ${h.error.message})`:""));
+  await saveNames().catch(e=>log("Scores uploaded, but names not saved: "+e.message));
   await exams();
 });
 
