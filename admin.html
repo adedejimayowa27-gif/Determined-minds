@@ -19,13 +19,23 @@
   <section><h2>3. Upload scores</h2><p>One row per student: matric_no, then one column for each course code (MTH101, ENG101, ...). Leave a cell empty if the student does not offer it.</p>
     <input id="exam" placeholder="Exam name, e.g. Mock 1">
     <input type="file" id="scores" accept=".csv"></section>
-  <section><h2>4. Edit or delete results</h2>
+  <section><h2>4. Add one candidate's score</h2>
+    <select id="addexam" aria-label="Exam"></select>
+    <select id="addcourse" aria-label="Course"></select>
+    <input id="addmatric" placeholder="Matric number">
+    <input id="addscore" type="number" min="0" max="35" placeholder="Score (0 to 35)">
+    <p>Only for a new candidate who has not been added before:</p>
+    <input id="addname" placeholder="Full name">
+    <input id="addpass" placeholder="Password (at least 6 characters)">
+    <button id="add">Add score</button>
+    <p id="addmsg" role="status"></p></section>
+  <section><h2>5. Edit or delete results</h2>
     <select id="pick"></select>
     <input id="find" placeholder="Matric number">
     <button id="load">Show scores</button>
     <div id="list"></div>
     <button id="drop">Delete this whole exam</button></section>
-  <section id="sheetbox"><h2>5. Result sheet</h2>
+  <section id="sheetbox"><h2>6. Result sheet</h2>
     <select id="sheetpick"></select>
     <button id="view">View result sheet</button>
     <button id="pdf">Download PDF</button>
@@ -38,7 +48,7 @@ const log = t => $("log").textContent = t;
 const up = s => String(s ?? "").trim().toUpperCase();
 async function show(){
   const {data} = await db.rpc("is_admin");
-  if(data){ $("login").hidden=true; $("panel").hidden=false; exams(); saveNames().catch(e=>log("Names not saved: "+e.message)); }
+  if(data){ $("login").hidden=true; $("panel").hidden=false; exams(); courseList(); saveNames().catch(e=>log("Names not saved: "+e.message)); }
 }
 $("go").onclick = ()=>withProgress($("go"), async ()=>{
   const {error} = await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
@@ -70,6 +80,7 @@ onCsv("students", async rows=>{
 onCsv("courses", async rows=>{
   check(await db.from("courses").upsert(rows.map(r=>({code:up(r.code),title:r.title,unit:Number(r.unit)})),{onConflict:"code"}));
   log(`Saved ${rows.length} courses`);
+  await courseList();
 });
 const key = v => up(v).replace(/\s+/g,"");
 const NAME_COLS = ["full_name","full name","fullname","name","names","student name"];
@@ -129,8 +140,51 @@ async function exams(){
   const {data} = await db.from("exams").select().order("created_at");
   $("pick").innerHTML=(data||[]).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join("");
   $("sheetpick").innerHTML=($("pick").innerHTML?'<option value="all">All results (one GPA)</option>':"")+$("pick").innerHTML;
+  const chosen=$("addexam").value;
+  $("addexam").innerHTML=$("pick").innerHTML;
+  if((data||[]).some(e=>String(e.id)===chosen)) $("addexam").value=chosen;
   await files();
 }
+async function courseList(){
+  const data=check(await db.from("courses").select().order("code")), chosen=$("addcourse").value;
+  $("addcourse").innerHTML=data.map(c=>`<option value="${c.id}">${esc(c.code)}: ${esc(c.title)}</option>`).join("");
+  if(data.some(c=>String(c.id)===chosen)) $("addcourse").value=chosen;
+}
+async function addScore(){
+  const exam=$("addexam").value, course=$("addcourse").value, matric=up($("addmatric").value), v=$("addscore").value.trim(), n=Number(v);
+  if(!exam) throw new Error("No exam yet. Upload a score file first (step 3).");
+  if(!course) throw new Error("No course yet. Add courses first (step 2).");
+  if(!matric) throw new Error("Type the matric number.");
+  if(v===""||!(n>=0&&n<=35)) throw new Error("Score must be from 0 to 35.");
+  const find=async ()=>check(await db.from("students").select("id,matric_no,full_name").eq("matric_no",matric).maybeSingle());
+  let st=await find();
+  if(!st){
+    const full_name=$("addname").value.trim(), password=$("addpass").value;
+    if(!full_name||password.length<6) throw new Error(`${matric} is a new candidate. Type the full name and a password of at least 6 characters.`);
+    const {data:{session}} = await db.auth.getSession();
+    const res = await fetch("/api/create-students",{method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:`Bearer ${session.access_token}`},
+      body:JSON.stringify({students:[{matric_no:matric,full_name,password}]})});
+    if(!res.ok) throw new Error(await res.text());
+    const out=await res.json();
+    if(out.failed.length) throw new Error(out.failed.join("\n"));
+    st=await find();
+  }
+  const match={student_id:st.id,course_id:course,exam_id:exam};
+  const old=check(await db.from("scores").select("score").match(match).maybeSingle());
+  if(old) throw new Error(`${matric} already has ${old.score} for this course. Change it in step 5.`);
+  check(await db.from("scores").insert({...match,score:n}));
+  const label=$("addcourse").selectedOptions[0].text;
+  ["addmatric","addscore","addname","addpass"].forEach(i=>$(i).value="");
+  $("list").innerHTML=""; $("sheet").innerHTML="";
+  return `Added ${n} for ${st.full_name||matric} in ${label}.`;
+}
+$("add").onclick=async ()=>{
+  const b=$("add"), msg=$("addmsg");
+  b.disabled=true; msg.textContent="Working...";
+  try{ msg.textContent=await addScore(); }catch(e){ msg.textContent=e.message; }
+  b.disabled=false;
+};
 async function files(){
   const {data,error} = await db.from("uploads").select("*,exams(name)").order("created_at",{ascending:false}).limit(50);
   if(error) return $("files").textContent=error.message;
